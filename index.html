@@ -69,7 +69,7 @@ const camera3d = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
 camera3d.position.set(0, 0, DIST);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1));
 renderer.setClearColor(0x000000, 0);
 holder.appendChild(renderer.domElement);
 
@@ -214,7 +214,7 @@ const slots = [0, 1].map(i => {
 });
 
 // ---------- the garden: lots of small flowers ----------
-const MAXF = 35;
+const MAXF = 20;
 const garden = [];   // active
 const spare = [];    // finished, ready to reuse
 let created = 0;
