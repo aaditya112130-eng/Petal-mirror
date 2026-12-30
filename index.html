@@ -8,7 +8,7 @@
   <canvas id="fx"></canvas>
   <div id="ui">
     <h1>Red Rose</h1>
-    <p id="status">Open your hand to bloom. Close it to rest. Wave to scatter petals.</p>
+    <p id="status">Open your hands to bloom. Close them to rest. Wave to scatter petals.</p>
     <button id="start">Start</button>
   </div>
 </div>
@@ -85,7 +85,6 @@ function makeRose(o) {
   const g = c.getContext("2d");
   g.translate(S / 2, S / 2);
 
-  // soft red glow behind
   const glow = g.createRadialGradient(0, 0, 10, 0, 0, S / 2);
   glow.addColorStop(0, "rgba(255,40,70," + (0.25 + 0.3 * o) + ")");
   glow.addColorStop(1, "rgba(255,40,70,0)");
@@ -102,7 +101,6 @@ function makeRose(o) {
   ];
   const spread = 0.35 + 0.65 * o;
   rings.forEach((r, k) => {
-    // outer rings open first, inner ones stay tight longer
     const ro = Math.min(Math.max(o * 1.4 - k * 0.06, 0), 1);
     const sp = 0.3 + 0.7 * ro;
     for (let i = 0; i < r.n; i++) {
@@ -112,7 +110,6 @@ function makeRose(o) {
         a, r.pw * R * (0.6 + 0.4 * sp), r.ph * R * (0.6 + 0.4 * sp));
     }
   });
-  // centre swirl
   const cc = g.createRadialGradient(0, 0, 0, 0, 0, R * 0.16);
   cc.addColorStop(0, "#5a000d");
   cc.addColorStop(1, "rgba(160,0,25,0)");
@@ -122,6 +119,49 @@ function makeRose(o) {
 }
 const ROSES = [];
 for (let i = 0; i < FRAMES; i++) ROSES.push(makeRose(i / (FRAMES - 1)));
+
+// ---------- green stem with leaves ----------
+function drawStem(x, y, size, sway, alpha) {
+  const topY = y + size * 0.25;
+  const botY = SH + 20;
+  const cx = x + sway * 0.6, cy = (topY + botY) / 2;
+  const ex = x + sway;
+  const w = Math.max(size * 0.035, 3);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineCap = "round";
+  ctx.shadowColor = "#3cff7a";
+  ctx.shadowBlur = 8;
+  ctx.strokeStyle = "#2f9a4a";
+  ctx.lineWidth = w;
+  ctx.beginPath();
+  ctx.moveTo(x, topY);
+  ctx.quadraticCurveTo(cx, cy, ex, botY);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // two leaves along the stem
+  [[0.35, 1], [0.6, -1]].forEach(([t, side]) => {
+    const px = (1 - t) * (1 - t) * x + 2 * (1 - t) * t * cx + t * t * ex;
+    const py = (1 - t) * (1 - t) * topY + 2 * (1 - t) * t * cy + t * t * botY;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(side * 0.9);
+    const L = size * 0.32;
+    const grad = ctx.createLinearGradient(0, 0, side * L, 0);
+    grad.addColorStop(0, "#1f7a38");
+    grad.addColorStop(1, "#5fd47e");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(side * L * 0.5, -L * 0.3, side * L, 0);
+    ctx.quadraticCurveTo(side * L * 0.5, L * 0.3, 0, 0);
+    ctx.fill();
+    ctx.restore();
+  });
+  ctx.restore();
+}
 
 // ---------- falling petals and sparkles ----------
 const bits = [];
@@ -143,13 +183,13 @@ function emit(x, y, vx, vy, n) {
   }
 }
 
-// ---------- state ----------
-const hand = {
+// ---------- state: one rose per hand ----------
+const hands = [0, 1].map(() => ({
   x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
   open: 0, targetOpen: 0, angle: 0, targetAngle: 0,
   seen: 0, vis: 0, started: false
-};
-let skeleton = null;
+}));
+let skeletons = [];
 
 let last = performance.now();
 function loop(now) {
@@ -158,24 +198,28 @@ function loop(now) {
   last = now;
   ctx.clearRect(0, 0, SW, SH);
 
-  const present = now - hand.seen < 400;
-  if (!present) hand.targetOpen = 0;
-  hand.x += (hand.tx - hand.x) * 0.35;
-  hand.y += (hand.ty - hand.y) * 0.35;
-  hand.open += (hand.targetOpen - hand.open) * 0.18;
-  hand.angle += (hand.targetAngle - hand.angle) * 0.25;
-  hand.vis += ((present ? 1 : 0) - hand.vis) * 0.15;
+  hands.forEach(hand => {
+    const present = now - hand.seen < 400;
+    if (!present) hand.targetOpen = 0;
+    hand.x += (hand.tx - hand.x) * 0.35;
+    hand.y += (hand.ty - hand.y) * 0.35;
+    hand.open += (hand.targetOpen - hand.open) * 0.18;
+    hand.angle += (hand.targetAngle - hand.angle) * 0.25;
+    hand.vis += ((present ? 1 : 0) - hand.vis) * 0.15;
 
-  if (hand.started && hand.vis > 0.03) {
-    const idx = Math.round(hand.open * (FRAMES - 1));
-    const size = (150 + 330 * hand.open) * hand.vis;
-    ctx.save();
-    ctx.translate(hand.x, hand.y);
-    ctx.rotate(hand.angle);
-    ctx.globalAlpha = Math.min(hand.vis * 1.2, 1);
-    ctx.drawImage(ROSES[idx], -size / 2, -size / 2, size, size);
-    ctx.restore();
-  }
+    if (hand.started && hand.vis > 0.03) {
+      const idx = Math.round(hand.open * (FRAMES - 1));
+      const size = (150 + 330 * hand.open) * hand.vis;
+      const a = Math.min(hand.vis * 1.2, 1);
+      drawStem(hand.x, hand.y, size, Math.sin(now / 900) * 20 + hand.angle * 40, a);
+      ctx.save();
+      ctx.translate(hand.x, hand.y);
+      ctx.rotate(hand.angle);
+      ctx.globalAlpha = a;
+      ctx.drawImage(ROSES[idx], -size / 2, -size / 2, size, size);
+      ctx.restore();
+    }
+  });
 
   for (let i = bits.length - 1; i >= 0; i--) {
     const b = bits[i];
@@ -201,18 +245,18 @@ function loop(now) {
     }
   }
 
-  if (skeleton) {
-    ctx.globalAlpha = 0.5;
-    ctx.strokeStyle = "rgba(255,225,230,1)";
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
+  ctx.globalAlpha = 0.5;
+  ctx.strokeStyle = "rgba(255,225,230,1)";
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  skeletons.forEach(sk => {
     ctx.beginPath();
     LINES.forEach(([a, b]) => {
-      ctx.moveTo(skeleton[a].x, skeleton[a].y);
-      ctx.lineTo(skeleton[b].x, skeleton[b].y);
+      ctx.moveTo(sk[a].x, sk[a].y);
+      ctx.lineTo(sk[b].x, sk[b].y);
     });
     ctx.stroke();
-  }
+  });
   ctx.globalAlpha = 1;
 }
 requestAnimationFrame(loop);
@@ -245,50 +289,61 @@ async function startMirror() {
   }
   running = true;
   button.disabled = true;
-  statusText.textContent = "Allow the camera, then show your hand.";
+  statusText.textContent = "Allow the camera, then show your hands.";
 
-  const hands = new Hands({
+  const tracker = new Hands({
     locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
   });
-  hands.setOptions({
-    maxNumHands: 1, modelComplexity: 0,
+  tracker.setOptions({
+    maxNumHands: 2, modelComplexity: 0,
     minDetectionConfidence: 0.6, minTrackingConfidence: 0.6
   });
 
-  hands.onResults(results => {
+  tracker.onResults(results => {
     const list = results.multiHandLandmarks || [];
-    if (!list.length) { skeleton = null; return; }
-    const h = list[0];
     const now = performance.now();
-    skeleton = h.map(toScreen);
-    const p = skeleton[9];
-    if (!hand.started) { hand.x = p.x; hand.y = p.y; hand.started = true; }
-    const dtSec = Math.max((now - hand.seen) / 1000, 0.016);
-    if (now - hand.seen < 400) {
-      hand.vx = (p.x - hand.tx) / dtSec;
-      hand.vy = (p.y - hand.ty) / dtSec;
-    }
-    hand.tx = p.x; hand.ty = p.y;
-    hand.seen = now;
-    hand.targetOpen = handOpenness(h);
-    const a = skeleton[0];
-    hand.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
+    skeletons = [];
+    if (!list.length) return;
 
-    const speed = Math.hypot(hand.vx, hand.vy);
-    if (speed > 700 && hand.targetOpen > 0.3) {
-      const tip = skeleton[[8, 12, 16, 20][Math.floor(Math.random() * 4)]];
-      emit(tip.x, tip.y, hand.vx, hand.vy, Math.min(Math.floor(speed / 110), 10));
-    }
+    // sort left to right on screen so each hand keeps its own rose
+    const found = list.slice(0, 2).map(h => h.map(toScreen));
+    found.sort((a, b) => a[9].x - b[9].x);
+    const raw = list.slice(0, 2).slice().sort((a, b) =>
+      toScreen(a[9]).x - toScreen(b[9]).x);
+
+    found.forEach((sk, i) => {
+      skeletons.push(sk);
+      const hand = hands[found.length === 1 ? (sk[9].x < SW / 2 ? 0 : 1) : i];
+      const h = raw[i];
+      const p = sk[9];
+      if (!hand.started) { hand.x = p.x; hand.y = p.y; hand.started = true; }
+      const dtSec = Math.max((now - hand.seen) / 1000, 0.016);
+      if (now - hand.seen < 400) {
+        hand.vx = (p.x - hand.tx) / dtSec;
+        hand.vy = (p.y - hand.ty) / dtSec;
+      }
+      hand.tx = p.x; hand.ty = p.y;
+      hand.seen = now;
+      hand.targetOpen = handOpenness(h);
+      const a = sk[0];
+      hand.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
+
+      const speed = Math.hypot(hand.vx, hand.vy);
+      if (speed > 700 && hand.targetOpen > 0.3) {
+        const tip = sk[[8, 12, 16, 20][Math.floor(Math.random() * 4)]];
+        emit(tip.x, tip.y, hand.vx, hand.vy, Math.min(Math.floor(speed / 110), 8));
+      }
+    });
   });
 
   const cam = new Camera(video, {
-    onFrame: async () => { await hands.send({ image: video }); },
+    onFrame: async () => { await tracker.send({ image: video }); },
     width: 480, height: 360
   });
   try {
     await cam.start();
     ui.classList.add("running");
-    statusText.textContent = "Open your hand to bloom. Close it to rest. Wave to scatter petals.";
+    statusText.textContent = "Open your hands to bloom. Close them to rest. Wave to scatter petals.";
   } catch (e) {
     running = false;
     button.disabled = false;
@@ -296,4 +351,4 @@ async function startMirror() {
   }
 }
 button.addEventListener("click", startMirror);
-                                       </script>
+    </script>
