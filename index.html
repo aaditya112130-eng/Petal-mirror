@@ -5,9 +5,7 @@
 
 <div id="stage">
   <video id="camera" playsinline muted></video>
-  <div id="three"></div>
-  <canvas id="hands"></canvas>
-  <div id="vignette"></div>
+  <canvas id="fx"></canvas>
   <div id="ui">
     <h1>Petal Mirror</h1>
     <p id="status">Open your hand to bloom. Close it to rest. Wave to scatter light.</p>
@@ -19,18 +17,13 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0614; }
   body { font-family: Georgia, serif; color: #fff; text-align: center; }
-  #stage { position: fixed; inset: 0; background: #0b0614; }
+  #stage { position: fixed; inset: 0; }
   #camera {
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: cover; transform: scaleX(-1);
-    filter: brightness(0.7) saturate(1.15) contrast(1.05);
+    filter: brightness(0.65) saturate(1.15);
   }
-  #three, #hands { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  #three canvas { display: block; width: 100%; height: 100%; }
-  #vignette {
-    position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(ellipse at center, transparent 45%, rgba(20,5,40,0.65) 100%);
-  }
+  #fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #ui {
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; padding: 20px;
@@ -40,7 +33,7 @@
   #ui p { font-size: 16px; margin: 6px 0 18px; max-width: 420px; }
   button {
     border: 0; border-radius: 28px; padding: 14px 34px; font-size: 17px;
-    background: linear-gradient(135deg, #ff8fb8, #c9a0ff); color: white;
+    background: linear-gradient(135deg, #ff8fb8, #c9a0ff); color: #fff;
     cursor: pointer; box-shadow: 0 0 25px #ff8fb899;
   }
   #ui.running { justify-content: flex-end; pointer-events: none; padding-bottom: 22px; }
@@ -48,372 +41,210 @@
   #ui.running p { font-size: 14px; opacity: 0.85; margin: 0; }
 </style>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
 
 <script>
-const stage = document.getElementById("stage");
 const video = document.getElementById("camera");
-const holder = document.getElementById("three");
-const handCanvas = document.getElementById("hands");
-const hctx = handCanvas.getContext("2d");
+const cv = document.getElementById("fx");
+const ctx = cv.getContext("2d");
 const button = document.getElementById("start");
 const statusText = document.getElementById("status");
 const ui = document.getElementById("ui");
 
-// ---------- scene ----------
-const scene = new THREE.Scene();
-const FOV = 50, DIST = 8;
-const camera3d = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
-camera3d.position.set(0, 0, DIST);
-
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1));
-renderer.setClearColor(0x000000, 0);
-holder.appendChild(renderer.domElement);
-
-let SW = 1, SH = 1, DPR = 1;
+let SW = 1, SH = 1;
 function resize() {
-  SW = stage.clientWidth; SH = stage.clientHeight;
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
-  renderer.setSize(SW, SH);
-  camera3d.aspect = SW / SH;
-  camera3d.updateProjectionMatrix();
-  handCanvas.width = SW * DPR; handCanvas.height = SH * DPR;
-  hctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  SW = window.innerWidth; SH = window.innerHeight;
+  cv.width = SW; cv.height = SH;
 }
 resize();
 window.addEventListener("resize", resize);
 
-function worldSize() {
-  const h = 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * DIST;
-  return { w: h * camera3d.aspect, h };
-}
-
-// landmark (0..1 in video) -> screen pixels, mirrored, matching object-fit: cover
-function toScreen(lm) {
-  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-  const sc = Math.max(SW / vw, SH / vh);
-  let px = (lm.x * vw - vw / 2) * sc + SW / 2;
-  const py = (lm.y * vh - vh / 2) * sc + SH / 2;
-  px = SW - px;
-  return { x: px, y: py };
-}
-function toWorld(p) {
-  const { w, h } = worldSize();
-  return new THREE.Vector3((p.x / SW - 0.5) * w, (0.5 - p.y / SH) * h, 0);
-}
-
-// ---------- glowing glass petals ----------
-function petalGeometry() {
-  const cols = 8, rows = 14;
-  const pos = [], col = [], idx = [];
-  const c0 = new THREE.Color(1.0, 0.62, 0.22);  // warm orange base
-  const c1 = new THREE.Color(1.0, 0.5, 0.78);   // pink middle
-  const c2 = new THREE.Color(0.42, 0.72, 1.0);  // blue tip
-  for (let r = 0; r <= rows; r++) {
-    const u = r / rows;
-    const width = 0.36 * Math.pow(Math.sin(Math.PI * (0.12 + 0.88 * Math.pow(u, 0.75))), 0.9) + 0.015;
-    for (let c = 0; c <= cols; c++) {
-      const v = (c / cols) * 2 - 1;
-      const x = v * width;
-      const z = u * 1.05;
-      const y = u * u * 0.45 + v * v * 0.10 * (0.4 + u);
-      pos.push(x, y, z);
-      const k = u < 0.5 ? u / 0.5 : (u - 0.5) / 0.5;
-      const cc = u < 0.5 ? c0.clone().lerp(c1, k) : c1.clone().lerp(c2, k);
-      const edge = 0.75 + 0.25 * Math.abs(v);
-      col.push(cc.r * edge, cc.g * edge, cc.b * edge);
+// ---------- draw each flower once into a small picture ----------
+const TINTS = [
+  "rgba(255,130,190,0.9)", "rgba(190,140,255,0.9)",
+  "rgba(255,170,150,0.9)", "rgba(130,210,255,0.9)"
+];
+function makeSprite(tint) {
+  const S = 180, c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d");
+  g.translate(S / 2, S / 2);
+  g.globalCompositeOperation = "lighter";
+  const layers = [
+    { n: 8, L: 82, w: 32, off: 0 },
+    { n: 7, L: 62, w: 26, off: 0.25 },
+    { n: 6, L: 44, w: 20, off: 0.5 },
+    { n: 5, L: 26, w: 14, off: 0.8 }
+  ];
+  layers.forEach(l => {
+    for (let i = 0; i < l.n; i++) {
+      g.save();
+      g.rotate((i / l.n) * Math.PI * 2 + l.off);
+      const grad = g.createLinearGradient(0, 0, 0, -l.L);
+      grad.addColorStop(0, "rgba(255,170,70,0.85)");
+      grad.addColorStop(0.5, tint);
+      grad.addColorStop(1, "rgba(120,185,255,0.75)");
+      g.fillStyle = grad;
+      g.globalAlpha = 0.5;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.quadraticCurveTo(l.w, -l.L * 0.5, 0, -l.L);
+      g.quadraticCurveTo(-l.w, -l.L * 0.5, 0, 0);
+      g.fill();
+      g.globalAlpha = 0.7;
+      g.strokeStyle = "rgba(255,255,255,0.55)";
+      g.lineWidth = 1;
+      g.stroke();
+      g.restore();
     }
-  }
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const a = r * (cols + 1) + c, b = a + 1, d = a + cols + 1, e = d + 1;
-      idx.push(a, b, d, b, e, d);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  return g;
+  });
+  const core = g.createRadialGradient(0, 0, 0, 0, 0, 24);
+  core.addColorStop(0, "rgba(255,230,160,1)");
+  core.addColorStop(1, "rgba(255,160,60,0)");
+  g.globalAlpha = 1;
+  g.fillStyle = core;
+  g.beginPath(); g.arc(0, 0, 24, 0, Math.PI * 2); g.fill();
+  return c;
 }
-const PETAL = petalGeometry();
+const SPRITES = TINTS.map(makeSprite);
 
-const tints = [0xffffff, 0xffd6ea, 0xd6e8ff, 0xffe6c9];
-const MATS = tints.map(t => new THREE.MeshBasicMaterial({
-  color: t, vertexColors: true, transparent: true, opacity: 0.62,
-  side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+// ---------- state ----------
+const slots = [0, 1].map(() => ({
+  x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
+  open: 0, targetOpen: 0, angle: 0, targetAngle: 0,
+  seen: 0, vis: 0, started: false, acc: 0, spin: 0
 }));
+const garden = [];
+const MAXF = 40;
+const pollen = [];
+const MAXP = 160;
+let handsToDraw = [];
 
-const LAYERS = [
-  { n: 7, scale: 1.0,  open: 0.30 },
-  { n: 6, scale: 0.78, open: 0.60 },
-  { n: 5, scale: 0.55, open: 0.92 },
-  { n: 4, scale: 0.34, open: 1.20 }
-];
-const CLOSED = 1.45;
-
-function makeFlower(matIndex, layers) {
-  const head = new THREE.Group();
-  const petals = [];
-  layers.forEach((L, li) => {
-    for (let i = 0; i < L.n; i++) {
-      const pivot = new THREE.Group();
-      pivot.rotation.y = (i / L.n) * Math.PI * 2 + li * 0.45;
-      const m = new THREE.Mesh(PETAL, MATS[matIndex]);
-      m.scale.setScalar(L.scale);
-      pivot.add(m);
-      head.add(pivot);
-      petals.push({ mesh: m, open: L.open });
-    }
-  });
-  const core = new THREE.Mesh(
-    new THREE.SphereGeometry(0.16, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
-  );
-  head.add(core);
-  const flower = new THREE.Group();
-  flower.add(head);
-  head.rotation.x = Math.PI / 2 - 0.35;
-  flower.visible = false;
-  flower.scale.setScalar(0.001);
-  scene.add(flower);
-  return { flower, head, petals };
-}
-
-function setPetals(f, openness) {
-  f.petals.forEach(p => {
-    p.mesh.rotation.x = -(CLOSED - (CLOSED - p.open) * openness);
-  });
-}
-
-// ---------- the big flower in each palm, with light ribbons ----------
-function makeRing(color, radius, tilt) {
-  const m = new THREE.Mesh(
-    new THREE.TorusGeometry(radius, 0.018, 8, 90),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })
-  );
-  m.rotation.x = tilt;
-  return m;
-}
-const slots = [0, 1].map(i => {
-  const f = makeFlower(i === 0 ? 1 : 2, LAYERS);
-  const rings = new THREE.Group();
-  rings.add(makeRing(0xff8fd0, 1.5, 1.2));
-  rings.add(makeRing(0x7cc4ff, 1.8, 0.5));
-  rings.add(makeRing(0xffb36b, 1.3, 2.0));
-  f.flower.add(rings);
-  return {
-    ...f, rings,
-    pos: new THREE.Vector3(), target: new THREE.Vector3(), vel: new THREE.Vector3(),
-    openness: 0, targetOpen: 0, angle: 0, targetAngle: 0,
-    seen: 0, vis: 0, started: false, acc: 0
-  };
-});
-
-// ---------- the garden: lots of small flowers ----------
-const MAXF = 20;
-const garden = [];   // active
-const spare = [];    // finished, ready to reuse
-let created = 0;
-const GLAYERS = [
-  { n: 6, scale: 1.0,  open: 0.35 },
-  { n: 5, scale: 0.7,  open: 0.7 },
-  { n: 4, scale: 0.4,  open: 1.05 }
-];
-
-function spawnFlower(center, openness) {
-  let f;
-  if (spare.length) f = spare.pop();
-  else if (created < MAXF) {
-    f = makeFlower(Math.floor(Math.random() * 4), GLAYERS);
-    created++;
-  } else {
-    // recycle the oldest one
-    let oi = 0;
-    for (let i = 1; i < garden.length; i++) if (garden[i].age > garden[oi].age) oi = i;
-    f = garden.splice(oi, 1)[0];
-  }
-  const { w, h } = worldSize();
-  const spread = 0.7 + openness * Math.max(w, h) * 0.6;
+function spawnFlower(cx, cy, openness) {
+  if (garden.length >= MAXF) garden.shift();
+  const spread = 50 + openness * Math.max(SW, SH) * 0.5;
   const a = Math.random() * Math.PI * 2;
   const r = Math.sqrt(Math.random()) * spread;
-  f.flower.position.set(
-    THREE.MathUtils.clamp(center.x + Math.cos(a) * r, -w / 2 - 0.3, w / 2 + 0.3),
-    THREE.MathUtils.clamp(center.y + Math.sin(a) * r, -h / 2 - 0.3, h / 2 + 0.3),
-    (Math.random() - 0.5) * 2.5
-  );
-  f.size = (0.22 + Math.random() * 0.4) * (0.7 + openness * 0.6);
-  f.life = 5 + Math.random() * 4;
-  f.age = 0;
-  f.spin = (Math.random() - 0.5) * 0.6;
-  f.drift = 0.08 + Math.random() * 0.15;
-  f.phase = Math.random() * 6.28;
-  f.flower.rotation.set(0, 0, (Math.random() - 0.5) * 0.8);
-  f.flower.visible = true;
-  f.flower.scale.setScalar(0.001);
-  setPetals(f, 0);
-  garden.push(f);
+  garden.push({
+    x: cx + Math.cos(a) * r,
+    y: cy + Math.sin(a) * r,
+    size: (50 + Math.random() * 80) * (0.7 + openness * 0.5),
+    sprite: SPRITES[Math.floor(Math.random() * SPRITES.length)],
+    age: 0, life: 4 + Math.random() * 3,
+    rot: Math.random() * 6.28,
+    spin: (Math.random() - 0.5) * 0.6,
+    drift: 6 + Math.random() * 14
+  });
 }
-
-// ---------- light streams (pollen) ----------
-const MAXP = 700;
-const pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3);
-const pBase = new Float32Array(MAXP * 3), pVel = new Float32Array(MAXP * 3);
-const pLife = new Float32Array(MAXP);
-let pNext = 0;
-const pollenGeo = new THREE.BufferGeometry();
-pollenGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
-pollenGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
-const pollen = new THREE.Points(pollenGeo, new THREE.PointsMaterial({
-  size: 0.12, vertexColors: true, transparent: true,
-  blending: THREE.AdditiveBlending, depthWrite: false
-}));
-pollen.frustumCulled = false;
-scene.add(pollen);
-const glowColors = [[1, 0.75, 0.3], [1, 0.45, 0.78], [0.45, 0.75, 1], [0.8, 0.6, 1]];
-
-function emit(pos, vel, count, spread) {
-  for (let n = 0; n < count; n++) {
-    const i = pNext; pNext = (pNext + 1) % MAXP;
-    pPos[i * 3] = pos.x + (Math.random() - 0.5) * 0.4;
-    pPos[i * 3 + 1] = pos.y + (Math.random() - 0.5) * 0.4;
-    pPos[i * 3 + 2] = pos.z + (Math.random() - 0.5) * 0.3;
-    pVel[i * 3] = vel.x * 0.3 + (Math.random() - 0.5) * spread;
-    pVel[i * 3 + 1] = vel.y * 0.3 + (Math.random() - 0.5) * spread + 0.5;
-    pVel[i * 3 + 2] = (Math.random() - 0.5) * 1.2;
-    const c = glowColors[Math.floor(Math.random() * glowColors.length)];
-    pBase[i * 3] = c[0]; pBase[i * 3 + 1] = c[1]; pBase[i * 3 + 2] = c[2];
-    pLife[i] = 1;
+function emit(x, y, vx, vy, n) {
+  for (let i = 0; i < n; i++) {
+    if (pollen.length >= MAXP) pollen.shift();
+    pollen.push({
+      x, y,
+      vx: vx * 0.25 + (Math.random() - 0.5) * 160,
+      vy: vy * 0.25 + (Math.random() - 0.5) * 160 - 30,
+      life: 1,
+      hue: [40, 320, 200, 270][Math.floor(Math.random() * 4)]
+    });
   }
 }
 
-// ---------- stars ----------
-const STARS = 140;
-const sp = new Float32Array(STARS * 3);
-for (let i = 0; i < STARS; i++) {
-  sp[i * 3] = (Math.random() - 0.5) * 16;
-  sp[i * 3 + 1] = (Math.random() - 0.5) * 10;
-  sp[i * 3 + 2] = (Math.random() - 0.5) * 5;
+function drawSprite(sprite, x, y, size, rot, alpha) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+  ctx.restore();
 }
-const starGeo = new THREE.BufferGeometry();
-starGeo.setAttribute("position", new THREE.BufferAttribute(sp, 3));
-scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({
-  color: 0xdfe8ff, size: 0.045, transparent: true, opacity: 0.8,
-  blending: THREE.AdditiveBlending, depthWrite: false
-})));
 
-// ---------- animation ----------
-let lastT = performance.now();
-function animate(now) {
-  requestAnimationFrame(animate);
-  const dt = Math.min((now - lastT) / 1000, 0.05);
-  lastT = now;
+// ---------- main loop ----------
+let last = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  ctx.clearRect(0, 0, SW, SH);
+  ctx.globalCompositeOperation = "lighter";
 
   let maxOpen = 0;
-  slots.forEach(s => {
+  slots.forEach((s, idx) => {
     const present = now - s.seen < 400;
     if (present) maxOpen = Math.max(maxOpen, s.targetOpen);
     if (!present) s.targetOpen = 0;
+    s.x += (s.tx - s.x) * 0.35;
+    s.y += (s.ty - s.y) * 0.35;
+    s.open += (s.targetOpen - s.open) * 0.18;
+    s.angle += (s.targetAngle - s.angle) * 0.25;
+    s.vis += ((present ? 1 : 0) - s.vis) * 0.15;
+    if (!s.started || s.vis < 0.03) return;
 
-    s.pos.lerp(s.target, 0.3);
-    s.openness += (s.targetOpen - s.openness) * 0.15;
-    s.angle += (s.targetAngle - s.angle) * 0.2;
-    s.vis += ((present ? 1 : 0) - s.vis) * 0.12;
+    s.spin += 0.01 + s.open * 0.03;
+    const size = (90 + 260 * s.open) * s.vis;
+    drawSprite(SPRITES[idx === 0 ? 0 : 3], s.x, s.y, size, s.angle + s.spin, 0.95);
+    drawSprite(SPRITES[idx === 0 ? 1 : 2], s.x, s.y, size * 0.7, -s.spin * 1.4, 0.8);
 
-    if (!s.started || s.vis < 0.02) { s.flower.visible = false; return; }
-    s.flower.visible = true;
-    s.flower.scale.setScalar(Math.max((0.35 + 1.1 * s.openness) * s.vis, 0.001));
-    s.flower.position.copy(s.pos);
-    s.flower.rotation.z = s.angle;
-    setPetals(s, s.openness);
-    s.head.rotation.y += 0.004 + s.openness * 0.012;
-    s.rings.children.forEach((r, i) => {
-      r.rotation.z += (0.01 + i * 0.006) * (i % 2 ? -1 : 1);
-      r.material.opacity = 0.15 + 0.5 * s.openness;
-    });
-
-    // the more the hand opens, the more flowers bloom around it
     if (present) {
-      s.acc += Math.pow(s.targetOpen, 1.4) * 22 * dt;
-      while (s.acc >= 1) { s.acc -= 1; spawnFlower(s.pos, s.targetOpen); }
-      if (s.targetOpen > 0.6 && Math.random() < 0.5) emit(s.pos, s.vel, 1, 1.4);
+      s.acc += Math.pow(s.targetOpen, 1.4) * 14 * dt;
+      while (s.acc >= 1) { s.acc -= 1; spawnFlower(s.x, s.y, s.targetOpen); }
     }
   });
 
-  // when everything is closed, the garden folds away quickly
   const calm = maxOpen < 0.25;
   for (let i = garden.length - 1; i >= 0; i--) {
     const f = garden[i];
     f.age += dt * (calm ? 4 : 1);
     const t = f.age / f.life;
-    if (t >= 1) { f.flower.visible = false; garden.splice(i, 1); spare.push(f); continue; }
-    const grow = Math.min(f.age / 1.0, 1);
-    const e = 1 - Math.pow(1 - grow, 3);
-    const fade = t > 0.75 ? (1 - t) / 0.25 : 1;
-    f.flower.scale.setScalar(Math.max(f.size * e * fade, 0.001));
-    setPetals(f, e);
-    f.flower.position.y += f.drift * dt;
-    f.flower.position.x += Math.sin(now / 1200 + f.phase) * 0.003;
-    f.head.rotation.y += f.spin * 0.01;
+    if (t >= 1) { garden.splice(i, 1); continue; }
+    const grow = 1 - Math.pow(1 - Math.min(f.age / 0.9, 1), 3);
+    const fade = t > 0.7 ? (1 - t) / 0.3 : 1;
+    f.y -= f.drift * dt;
+    f.rot += f.spin * dt;
+    drawSprite(f.sprite, f.x, f.y, f.size * grow, f.rot, 0.9 * fade);
   }
 
-  // light streams
-  for (let i = 0; i < MAXP; i++) {
-    if (pLife[i] <= 0) { pCol[i * 3] = pCol[i * 3 + 1] = pCol[i * 3 + 2] = 0; continue; }
-    pLife[i] -= dt * 0.5;
-    pVel[i * 3] *= 0.985;
-    pVel[i * 3 + 1] = pVel[i * 3 + 1] * 0.985 - dt * 0.2;
-    pPos[i * 3] += pVel[i * 3] * dt;
-    pPos[i * 3 + 1] += pVel[i * 3 + 1] * dt;
-    pPos[i * 3 + 2] += pVel[i * 3 + 2] * dt;
-    const l = Math.max(pLife[i], 0);
-    pCol[i * 3] = pBase[i * 3] * l;
-    pCol[i * 3 + 1] = pBase[i * 3 + 1] * l;
-    pCol[i * 3 + 2] = pBase[i * 3 + 2] * l;
+  for (let i = pollen.length - 1; i >= 0; i--) {
+    const p = pollen[i];
+    p.life -= dt * 0.6;
+    if (p.life <= 0) { pollen.splice(i, 1); continue; }
+    p.vx *= 0.985; p.vy = p.vy * 0.985 + 20 * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = "hsl(" + p.hue + ",100%,72%)";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
+    ctx.fill();
   }
-  pollenGeo.attributes.position.needsUpdate = true;
-  pollenGeo.attributes.color.needsUpdate = true;
 
-  const st = starGeo.attributes.position;
-  for (let i = 0; i < STARS; i++) {
-    let y = st.getY(i) + 0.003;
-    if (y > 5) y = -5;
-    st.setY(i, y);
-  }
-  st.needsUpdate = true;
-
-  renderer.render(scene, camera3d);
+  // glowing hand lines
+  ctx.globalAlpha = 0.7;
+  ctx.strokeStyle = "rgba(255,225,245,1)";
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  handsToDraw.forEach(pts => {
+    ctx.beginPath();
+    LINES.forEach(([a, b]) => {
+      ctx.moveTo(pts[a].x, pts[a].y);
+      ctx.lineTo(pts[b].x, pts[b].y);
+    });
+    ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
 }
-requestAnimationFrame(animate);
+requestAnimationFrame(loop);
 
 // ---------- hand tracking ----------
 const LINES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
   [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 
-function drawHand(hand) {
-  const pts = hand.map(toScreen);
-  hctx.lineCap = "round";
-  hctx.shadowColor = "#ff8fd0";
-  hctx.shadowBlur = 16;
-  hctx.strokeStyle = "rgba(255,225,245,0.85)";
-  hctx.lineWidth = 2.5;
-  LINES.forEach(([a, b]) => {
-    hctx.beginPath();
-    hctx.moveTo(pts[a].x, pts[a].y);
-    hctx.lineTo(pts[b].x, pts[b].y);
-    hctx.stroke();
-  });
-  hctx.fillStyle = "#fff";
-  [4, 8, 12, 16, 20].forEach(i => {
-    hctx.beginPath();
-    hctx.arc(pts[i].x, pts[i].y, 4, 0, Math.PI * 2);
-    hctx.fill();
-  });
+function toScreen(lm) {
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const sc = Math.max(SW / vw, SH / vh);
+  const px = (lm.x * vw - vw / 2) * sc + SW / 2;
+  const py = (lm.y * vh - vh / 2) * sc + SH / 2;
+  return { x: SW - px, y: py };
 }
-
 function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 function handOpenness(hand) {
   const palm = dist(hand[0], hand[9]) || 0.001;
@@ -434,48 +265,43 @@ async function startMirror() {
   statusText.textContent = "Allow the camera, then show your hand.";
 
   const hands = new Hands({
-    locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
   });
   hands.setOptions({
     maxNumHands: 2, modelComplexity: 0,
-    minDetectionConfidence: 0.65, minTrackingConfidence: 0.65
+    minDetectionConfidence: 0.6, minTrackingConfidence: 0.6
   });
 
   hands.onResults(results => {
-    hctx.clearRect(0, 0, SW, SH);
     const list = results.multiHandLandmarks || [];
     const now = performance.now();
-
+    handsToDraw = [];
     list.forEach((hand, i) => {
       if (i > 1) return;
-      drawHand(hand);
+      handsToDraw.push(hand.map(toScreen));
       const s = slots[i];
-      const p = toWorld(toScreen(hand[9]));
-      p.y += 0.3;
-
-      if (!s.started) { s.pos.copy(p); s.started = true; }
+      const p = toScreen(hand[9]);
+      if (!s.started) { s.x = p.x; s.y = p.y; s.started = true; }
       const dtSec = Math.max((now - s.seen) / 1000, 0.016);
-      if (now - s.seen < 400) s.vel.set((p.x - s.target.x) / dtSec, (p.y - s.target.y) / dtSec, 0);
-      s.target.copy(p);
+      if (now - s.seen < 400) { s.vx = (p.x - s.tx) / dtSec; s.vy = (p.y - s.ty) / dtSec; }
+      s.tx = p.x; s.ty = p.y;
       s.seen = now;
       s.targetOpen = handOpenness(hand);
+      const a = toScreen(hand[0]);
+      s.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
 
-      const a = toScreen(hand[0]), b = toScreen(hand[9]);
-      s.targetAngle = -(Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2);
-
-      const speed = Math.hypot(s.vel.x, s.vel.y);
-      if (speed > 3.5 && s.targetOpen > 0.3) {
-        const tip = toWorld(toScreen(hand[[8, 12, 16, 20][Math.floor(Math.random() * 4)]]));
-        emit(tip, s.vel, Math.min(Math.floor(speed * 1.5), 18), 2.4);
+      const speed = Math.hypot(s.vx, s.vy);
+      if (speed > 700 && s.targetOpen > 0.3) {
+        const tip = toScreen(hand[[8, 12, 16, 20][Math.floor(Math.random() * 4)]]);
+        emit(tip.x, tip.y, s.vx, s.vy, Math.min(Math.floor(speed / 120), 10));
       }
     });
   });
 
   const cam = new Camera(video, {
     onFrame: async () => { await hands.send({ image: video }); },
-    width: 640, height: 480
+    width: 480, height: 360
   });
-
   try {
     await cam.start();
     ui.classList.add("running");
@@ -487,4 +313,4 @@ async function startMirror() {
   }
 }
 button.addEventListener("click", startMirror);
-</script>
+  </script>
