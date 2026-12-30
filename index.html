@@ -60,7 +60,10 @@ function resize() {
 resize();
 window.addEventListener("resize", resize);
 
-// ---------- draw the rose once for each stage of opening ----------
+const LINES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+// ---------- rose, drawn once for each stage of opening ----------
 const S = 420, R = 190, FRAMES = 12;
 function drawPetal(g, x, y, angle, pw, ph) {
   g.save();
@@ -141,7 +144,6 @@ function drawStem(x, y, size, sway, alpha) {
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // two leaves along the stem
   [[0.35, 1], [0.6, -1]].forEach(([t, side]) => {
     const px = (1 - t) * (1 - t) * x + 2 * (1 - t) * t * cx + t * t * ex;
     const py = (1 - t) * (1 - t) * topY + 2 * (1 - t) * t * cy + t * t * botY;
@@ -183,8 +185,8 @@ function emit(x, y, vx, vy, n) {
   }
 }
 
-// ---------- state: one rose per hand ----------
-const hands = [0, 1].map(() => ({
+// ---------- one rose per hand ----------
+const slots = [0, 1].map(() => ({
   x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
   open: 0, targetOpen: 0, angle: 0, targetAngle: 0,
   seen: 0, vis: 0, started: false
@@ -198,7 +200,7 @@ function loop(now) {
   last = now;
   ctx.clearRect(0, 0, SW, SH);
 
-  hands.forEach(hand => {
+  slots.forEach(hand => {
     const present = now - hand.seen < 400;
     if (!present) hand.targetOpen = 0;
     hand.x += (hand.tx - hand.x) * 0.35;
@@ -262,9 +264,6 @@ function loop(now) {
 requestAnimationFrame(loop);
 
 // ---------- hand tracking ----------
-const LINES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
-  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-
 function toScreen(lm) {
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   const sc = Math.max(SW / vw, SH / vh);
@@ -305,16 +304,14 @@ async function startMirror() {
     skeletons = [];
     if (!list.length) return;
 
-    // sort left to right on screen so each hand keeps its own rose
-    const found = list.slice(0, 2).map(h => h.map(toScreen));
-    found.sort((a, b) => a[9].x - b[9].x);
-    const raw = list.slice(0, 2).slice().sort((a, b) =>
-      toScreen(a[9]).x - toScreen(b[9]).x);
+    // pair each hand's raw points with its screen points, then sort left to right
+    const items = list.slice(0, 2).map(h => ({ raw: h, sk: h.map(toScreen) }));
+    items.sort((a, b) => a.sk[9].x - b.sk[9].x);
 
-    found.forEach((sk, i) => {
+    items.forEach((it, i) => {
+      const sk = it.sk;
       skeletons.push(sk);
-      const hand = hands[found.length === 1 ? (sk[9].x < SW / 2 ? 0 : 1) : i];
-      const h = raw[i];
+      const hand = slots[items.length === 1 ? (sk[9].x < SW / 2 ? 0 : 1) : i];
       const p = sk[9];
       if (!hand.started) { hand.x = p.x; hand.y = p.y; hand.started = true; }
       const dtSec = Math.max((now - hand.seen) / 1000, 0.016);
@@ -324,7 +321,7 @@ async function startMirror() {
       }
       hand.tx = p.x; hand.ty = p.y;
       hand.seen = now;
-      hand.targetOpen = handOpenness(h);
+      hand.targetOpen = handOpenness(it.raw);
       const a = sk[0];
       hand.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
 
