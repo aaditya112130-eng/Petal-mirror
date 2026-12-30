@@ -69,7 +69,7 @@ const camera3d = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
 camera3d.position.set(0, 0, DIST);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setClearColor(0x000000, 0);
 holder.appendChild(renderer.domElement);
 
@@ -214,7 +214,7 @@ const slots = [0, 1].map(i => {
 });
 
 // ---------- the garden: lots of small flowers ----------
-const MAXF = 60;
+const MAXF = 35;
 const garden = [];   // active
 const spare = [];    // finished, ready to reuse
 let created = 0;
@@ -337,7 +337,7 @@ function animate(now) {
 
     // the more the hand opens, the more flowers bloom around it
     if (present) {
-      s.acc += Math.pow(s.targetOpen, 1.4) * 34 * dt;
+      s.acc += Math.pow(s.targetOpen, 1.4) * 22 * dt;
       while (s.acc >= 1) { s.acc -= 1; spawnFlower(s.pos, s.targetOpen); }
       if (s.targetOpen > 0.6 && Math.random() < 0.5) emit(s.pos, s.vel, 1, 1.4);
     }
@@ -437,7 +437,7 @@ async function startMirror() {
     locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
   });
   hands.setOptions({
-    maxNumHands: 2, modelComplexity: 1,
+    maxNumHands: 2, modelComplexity: 0,
     minDetectionConfidence: 0.65, minTrackingConfidence: 0.65
   });
 
