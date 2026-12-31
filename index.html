@@ -1,15 +1,15 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Stardust Rose</title>
+<title>Red Rose</title>
 
 <div id="stage">
   <video id="camera" playsinline muted></video>
   <div id="three"></div>
   <canvas id="skel"></canvas>
   <div id="ui">
-    <h1>Stardust Rose</h1>
-    <p id="status">Open your hands to bloom. Close them to rest. Wave to scatter stardust.</p>
+    <h1>Red Rose</h1>
+    <p id="status">Open your hand to bloom. Close it to rest. Wave to scatter stardust.</p>
     <button id="start">Start</button>
   </div>
 </div>
@@ -19,25 +19,13 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0614; }
   body { font-family: Georgia, serif; color: #fff; text-align: center; }
   #stage { position: fixed; inset: 0; }
-  #camera {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: cover; transform: scaleX(-1);
-    filter: brightness(0.45) saturate(1.1);
-  }
+  #camera { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); filter: brightness(0.4) saturate(1.1); }
   #three, #skel { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #three canvas { display: block; width: 100%; height: 100%; }
-  #ui {
-    position: absolute; inset: 0; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; padding: 20px;
-    text-shadow: 0 0 12px #ff4d8a;
-  }
+  #ui { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; text-shadow: 0 0 12px #ff1a2e; }
   #ui h1 { font-size: 34px; font-weight: 500; margin: 8px; }
   #ui p { font-size: 16px; margin: 6px 0 18px; max-width: 420px; }
-  button {
-    border: 0; border-radius: 28px; padding: 14px 34px; font-size: 17px;
-    background: linear-gradient(135deg, #ff4d8a, #b0004a); color: #fff;
-    cursor: pointer; box-shadow: 0 0 25px #ff4d8a99;
-  }
+  button { border: 0; border-radius: 28px; padding: 14px 34px; font-size: 17px; background: linear-gradient(135deg, #e0102a, #8a0015); color: #fff; cursor: pointer; box-shadow: 0 0 25px #e0102a99; }
   #ui.running { justify-content: flex-end; pointer-events: none; padding-bottom: 22px; }
   #ui.running h1, #ui.running button { display: none; }
   #ui.running p { font-size: 14px; opacity: 0.85; margin: 0; }
@@ -57,7 +45,6 @@ const button = document.getElementById("start");
 const statusText = document.getElementById("status");
 const ui = document.getElementById("ui");
 
-// ---------- scene ----------
 const FOV = 50, DIST = 8;
 const scene = new THREE.Scene();
 const cam3 = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
@@ -69,50 +56,51 @@ renderer.setClearColor(0x000000, 0);
 holder.appendChild(renderer.domElement);
 
 let SW = 1, SH = 1;
-const uniformScale = { value: 1 };
+const uScale = { value: 1 };
 function resize() {
   SW = stage.clientWidth; SH = stage.clientHeight;
   renderer.setSize(SW, SH);
   cam3.aspect = SW / SH;
   cam3.updateProjectionMatrix();
   skel.width = SW; skel.height = SH;
-  uniformScale.value = DPR * SH / 800;
+  uScale.value = DPR * SH / 700;
 }
 resize();
 window.addEventListener("resize", resize);
 
 function worldSize() {
   const h = 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * DIST;
-  return { w: h * cam3.aspect, h };
+  return { w: h * cam3.aspect, h: h };
 }
 
-// ---------- particle material (runs on the graphics chip) ----------
-function makeMat() {
+function makeMat(additive) {
   return new THREE.ShaderMaterial({
-    uniforms: { uOpen: { value: 1 }, uTime: { value: 0 }, uScale: uniformScale },
-    vertexShader: `
-      attribute vec3 aClosed; attribute vec3 aOpen;
-      attribute float aSize; attribute vec3 aColor;
-      uniform float uOpen; uniform float uTime; uniform float uScale;
-      varying vec3 vColor;
-      void main() {
-        vec3 p = mix(aClosed, aOpen, uOpen);
-        float tw = 0.7 + 0.3 * sin(uTime * 3.0 + aSize * 900.0);
-        p += 0.012 * vec3(sin(uTime * 2.0 + aSize * 311.0), cos(uTime * 1.7 + aSize * 523.0), 0.0);
-        vColor = aColor * tw;
-        vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = aSize * uScale * (300.0 / -mv.z);
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `
-      varying vec3 vColor;
-      void main() {
-        float d = length(gl_PointCoord - 0.5);
-        if (d > 0.5) discard;
-        float a = smoothstep(0.5, 0.0, d);
-        gl_FragColor = vec4(vColor * (0.5 + a), a * 0.85);
-      }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    uniforms: { uOpen: { value: 1 }, uTime: { value: 0 }, uScale: uScale, uObj: { value: 1 } },
+    vertexShader: [
+      "attribute vec3 aClosed; attribute vec3 aOpen; attribute float aSize; attribute vec3 aColor;",
+      "uniform float uOpen; uniform float uTime; uniform float uScale; uniform float uObj;",
+      "varying vec3 vColor;",
+      "void main() {",
+      "  vec3 p = mix(aClosed, aOpen, uOpen);",
+      "  float tw = 0.88 + 0.12 * sin(uTime * 3.0 + aSize * 900.0);",
+      "  p += 0.01 * vec3(sin(uTime * 2.0 + aSize * 311.0), cos(uTime * 1.7 + aSize * 523.0), sin(uTime * 1.3 + aSize * 211.0));",
+      "  vColor = aColor * tw;",
+      "  vec4 mv = modelViewMatrix * vec4(p, 1.0);",
+      "  gl_PointSize = aSize * uScale * uObj * (300.0 / -mv.z);",
+      "  gl_Position = projectionMatrix * mv;",
+      "}"
+    ].join("\n"),
+    fragmentShader: [
+      "varying vec3 vColor;",
+      "void main() {",
+      "  float d = length(gl_PointCoord - 0.5);",
+      "  if (d > 0.5) discard;",
+      "  float a = smoothstep(0.5, 0.12, d);",
+      "  gl_FragColor = vec4(vColor, a * 0.9);",
+      "}"
+    ].join("\n"),
+    transparent: true, depthWrite: false,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
   });
 }
 
@@ -126,61 +114,96 @@ function makeGeo(closed, open, size, color) {
   return g;
 }
 
-// ---------- the rose head: layered petals made of particles ----------
+// ---------- the rose: layered petals made of particles ----------
+const LAYERS = [5, 5, 5, 4, 4, 3, 3];
+
+function petalPoint(out, o, k, f, t, s, theta, w, closed) {
+  const Lp = 1.15 - 0.75 * f;
+  const phi = closed ? (0.3 * (1 - f) + 0.05) : (1.15 - 1.0 * f);
+  const curl = closed ? -0.6 : (0.7 - 0.9 * f);
+  const rho0 = closed ? (0.05 + 0.12 * (1 - f)) : (0.1 + 0.15 * (1 - f));
+  const y0 = 0.15 * f;
+  const len = closed ? Lp * 0.85 : Lp;
+  const ang = phi + curl * t;
+  let rho = rho0 + len * t * Math.sin(ang);
+  let y = y0 + len * t * Math.cos(ang);
+  if (rho < 0.02) rho = 0.02;
+  const wf = Math.pow(Math.sin(Math.PI * (0.14 + 0.78 * t)), 0.7);
+  const alpha = theta + s * w * wf;
+  rho *= 1 + 0.1 * s * s;
+  y += 0.1 * s * s * t + 0.05 * Math.sin(7 * s + k * 2.0) * t * t * t;
+  out[o] = Math.cos(alpha) * rho;
+  out[o + 1] = y;
+  out[o + 2] = Math.sin(alpha) * rho;
+}
+
 function buildHead(N) {
   const closed = new Float32Array(N * 3), open = new Float32Array(N * 3);
   const size = new Float32Array(N), color = new Float32Array(N * 3);
+  const weights = [], total = LAYERS.reduce(function (a, n, k) {
+    const wgt = 1 + 2.5 * (k / (LAYERS.length - 1));
+    weights.push(wgt);
+    return a + wgt;
+  }, 0);
+  const tmpC = [0, 0, 0], tmpO = [0, 0, 0];
+
   for (let i = 0; i < N; i++) {
-    const u = Math.pow(Math.random(), 0.65);        // 0 centre, 1 outer edge
-    const phi = Math.random() * Math.PI * 2;
-    const layer = Math.floor(u * 6);
-    const ruffle = 1 + 0.16 * Math.sin(5 * phi + layer * 1.7) + 0.05 * Math.sin(11 * phi + layer);
+    let pick = Math.random() * total, k = 0;
+    while (k < LAYERS.length - 1 && pick > weights[k]) { pick -= weights[k]; k++; }
+    const f = k / (LAYERS.length - 1);
+    const n = LAYERS[k];
+    const j = Math.floor(Math.random() * n);
+    const theta = (j / n) * Math.PI * 2 + k * 2.4;
+    const w = (Math.PI / n) * 1.45;
 
-    // open: a wide flaring cup
-    const r = (0.1 + 0.95 * u) * ruffle;
-    const y = 0.12 + 0.8 * Math.pow(u, 1.6) + 0.05 * Math.sin(3 * phi + layer * 2.0);
-    open[i * 3] = Math.cos(phi) * r;
-    open[i * 3 + 1] = y;
-    open[i * 3 + 2] = Math.sin(phi) * r;
+    let t = Math.random();
+    if (Math.random() < 0.3) t = 0.82 + 0.18 * Math.random();
+    let s = Math.random() * 2 - 1;
+    if (Math.random() < 0.15) s = (s < 0 ? -1 : 1) * (0.9 + 0.1 * Math.random());
 
-    // closed: a tight egg-shaped bud, outer petals wrapping the inner ones
-    const th = Math.PI * (0.08 + 0.84 * Math.random());
-    const s = 0.3 + 0.7 * u;
-    const rr = s * 0.48 * Math.sin(th);
-    closed[i * 3] = Math.cos(phi) * rr;
-    closed[i * 3 + 1] = s * 0.7 * (1 + Math.cos(th)) + 0.05;
-    closed[i * 3 + 2] = Math.sin(phi) * rr;
+    let jit = 0.012 + 0.03 * t * (1 - 0.6 * f);
+    if (Math.random() < 0.1) { t = 1 + Math.random() * 0.35; jit = 0.1; }
 
-    size[i] = 0.05 + Math.random() * 0.06;
-    const t = Math.random() * 0.6 + u * 0.4;
-    color[i * 3] = 1.0;
-    color[i * 3 + 1] = 0.12 + 0.35 * t;
-    color[i * 3 + 2] = 0.32 + 0.4 * t;
+    petalPoint(tmpC, 0, k, f, t, s, theta, w, true);
+    petalPoint(tmpO, 0, k, f, t, s, theta, w, false);
+    const jx = (Math.random() + Math.random() - 1) * jit;
+    const jy = (Math.random() + Math.random() - 1) * jit;
+    const jz = (Math.random() + Math.random() - 1) * jit;
+    closed[i * 3] = tmpC[0] + jx; closed[i * 3 + 1] = tmpC[1] + jy; closed[i * 3 + 2] = tmpC[2] + jz;
+    open[i * 3] = tmpO[0] + jx; open[i * 3 + 1] = tmpO[1] + jy; open[i * 3 + 2] = tmpO[2] + jz;
+
+    size[i] = 0.05 + Math.random() * 0.05;
+
+    const tc = Math.min(t, 1);
+    const h = tc * tc;
+    const shade = 0.65 + 0.35 * (1 - f) + Math.random() * 0.12;
+    color[i * 3] = Math.min((0.5 + 0.5 * h + 0.1 * (1 - f)) * shade, 1);
+    color[i * 3 + 1] = (0.01 + 0.1 * h * h) * shade;
+    color[i * 3 + 2] = (0.02 + 0.05 * h) * shade;
   }
   return makeGeo(closed, open, size, color);
 }
 
-// ---------- stem and leaves made of mint sparkles ----------
-const stemX = y => 0.28 * Math.sin(y * 0.9);
+// ---------- stem and leaves of mint sparkles ----------
+function stemX(y) { return 0.28 * Math.sin(y * 0.9); }
+
 function buildStem() {
   const pts = [];
-  const add = (x, y, z, sz, br) => pts.push(x, y, z, sz, br);
-  for (let i = 0; i < 900; i++) {
-    const y = -Math.random() * 8;
-    add(stemX(y) + (Math.random() - 0.5) * 0.05, y, (Math.random() - 0.5) * 0.05,
-        0.035 + Math.random() * 0.05, 1);
+  for (let i = 0; i < 700; i++) {
+    const y = -Math.random() * 6;
+    pts.push(stemX(y) + (Math.random() - 0.5) * 0.05, y, (Math.random() - 0.5) * 0.05, 0.03 + Math.random() * 0.04, 1);
   }
-  [[-1.5, 1], [-3.4, -1], [-5.3, 1]].forEach(([by, side]) => {
-    const bx = stemX(by), a = 0.55, L = 1.7, W = 0.4;
+  [[-1.2, 1], [-2.7, -1], [-4.1, 1]].forEach(function (leaf) {
+    const by = leaf[0], side = leaf[1];
+    const bx = stemX(by), a = 0.55, L = 1.5, W = 0.36;
     const dx = side * Math.cos(a), dy = Math.sin(a);
     const px = -dy, py = dx;
-    for (let i = 0; i < 380; i++) {
+    for (let i = 0; i < 300; i++) {
       const s = Math.random();
       const w = W * Math.pow(Math.sin(Math.PI * s), 0.8);
       const k = Math.random();
       const t = k < 0.5 ? (Math.random() < 0.5 ? -1 : 1) : (k < 0.65 ? 0 : Math.random() * 2 - 1);
-      add(bx + dx * s * L + px * t * w, by + dy * s * L + py * t * w,
-          (Math.random() - 0.5) * 0.04, 0.03 + Math.random() * 0.05, 0.9);
+      pts.push(bx + dx * s * L + px * t * w, by + dy * s * L + py * t * w, (Math.random() - 0.5) * 0.04, 0.03 + Math.random() * 0.04, 0.9);
     }
   });
   const n = pts.length / 5;
@@ -189,35 +212,31 @@ function buildStem() {
     pos[i * 3] = pts[i * 5]; pos[i * 3 + 1] = pts[i * 5 + 1]; pos[i * 3 + 2] = pts[i * 5 + 2];
     size[i] = pts[i * 5 + 3];
     const b = pts[i * 5 + 4];
-    col[i * 3] = 0.55 * b; col[i * 3 + 1] = 1.0 * b; col[i * 3 + 2] = 0.8 * b;
+    col[i * 3] = 0.45 * b; col[i * 3 + 1] = 1.0 * b; col[i * 3 + 2] = 0.7 * b;
   }
   return makeGeo(pos, pos, size, col);
 }
 
-const HEAD_GEO = buildHead(3000);
-const STEM_GEO = buildStem();
+const group = new THREE.Group();
+const headMat = makeMat(false);
+const head = new THREE.Points(buildHead(5200), headMat);
+head.frustumCulled = false;
+head.rotation.x = 0.5;
+const stemMat = makeMat(true);
+const stem = new THREE.Points(buildStem(), stemMat);
+stem.frustumCulled = false;
+group.add(stem);
+group.add(head);
+group.visible = false;
+scene.add(group);
 
-const slots = [0, 1].map(() => {
-  const group = new THREE.Group();
-  const headMat = makeMat();
-  const head = new THREE.Points(HEAD_GEO, headMat);
-  head.frustumCulled = false;
-  head.rotation.x = 0.4;
-  const stemMat = makeMat();
-  const stem = new THREE.Points(STEM_GEO, stemMat);
-  stem.frustumCulled = false;
-  group.add(stem); group.add(head);
-  group.visible = false;
-  scene.add(group);
-  return {
-    group, head, headMat, stemMat,
-    x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
-    open: 0, targetOpen: 0, angle: 0, targetAngle: 0,
-    seen: 0, vis: 0, started: false
-  };
-});
+const rose = {
+  x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
+  open: 0, targetOpen: 0, angle: 0, targetAngle: 0,
+  seen: 0, vis: 0, started: false
+};
 
-// ---------- loose stardust (thrown when you wave) ----------
+// ---------- loose stardust when you wave ----------
 const MAXP = 260;
 const dPos = new Float32Array(MAXP * 3), dCol = new Float32Array(MAXP * 3);
 const dVel = new Float32Array(MAXP * 3), dLife = new Float32Array(MAXP);
@@ -226,25 +245,26 @@ const dGeo = new THREE.BufferGeometry();
 dGeo.setAttribute("position", new THREE.BufferAttribute(dPos, 3));
 dGeo.setAttribute("color", new THREE.BufferAttribute(dCol, 3));
 const dust = new THREE.Points(dGeo, new THREE.PointsMaterial({
-  size: 0.07, vertexColors: true, transparent: true,
+  size: 0.09, vertexColors: true, transparent: true,
   blending: THREE.AdditiveBlending, depthWrite: false
 }));
 dust.frustumCulled = false;
 scene.add(dust);
+
 function emit(wx, wy, vx, vy, n) {
   for (let k = 0; k < n; k++) {
-    const i = dNext; dNext = (dNext + 1) % MAXP;
+    const i = dNext;
+    dNext = (dNext + 1) % MAXP;
     dPos[i * 3] = wx + (Math.random() - 0.5) * 0.4;
     dPos[i * 3 + 1] = wy + (Math.random() - 0.5) * 0.4;
     dPos[i * 3 + 2] = (Math.random() - 0.5) * 0.5;
     dVel[i * 3] = vx * 0.2 + (Math.random() - 0.5) * 1.6;
     dVel[i * 3 + 1] = vy * 0.2 + (Math.random() - 0.5) * 1.6 + 0.3;
-    dVel[i * 3 + 2] = (Math.random() - 0.5);
+    dVel[i * 3 + 2] = Math.random() - 0.5;
     dLife[i] = 1;
   }
 }
 
-// ---------- coordinates ----------
 function toScreen(lm) {
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   const sc = Math.max(SW / vw, SH / vh);
@@ -253,8 +273,8 @@ function toScreen(lm) {
   return { x: SW - px, y: py };
 }
 function toWorld(p) {
-  const { w, h } = worldSize();
-  return { x: (p.x / SW - 0.5) * w, y: (0.5 - p.y / SH) * h };
+  const ws = worldSize();
+  return { x: (p.x / SW - 0.5) * ws.w, y: (0.5 - p.y / SH) * ws.h };
 }
 
 // ---------- animation ----------
@@ -263,28 +283,32 @@ function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
-  const { w } = worldSize();
-  const base = Math.min(1, w / 5);
+  const ws = worldSize();
+  const base = Math.min(ws.w, ws.h) * 0.32;
 
-  slots.forEach(s => {
-    const present = now - s.seen < 400;
-    if (!present) s.targetOpen = 0;
-    s.x += (s.tx - s.x) * 0.35;
-    s.y += (s.ty - s.y) * 0.35;
-    s.open += (s.targetOpen - s.open) * 0.12;
-    s.angle += (s.targetAngle - s.angle) * 0.25;
-    s.vis += ((present ? 1 : 0) - s.vis) * 0.15;
+  const present = now - rose.seen < 400;
+  if (!present) rose.targetOpen = 0;
+  rose.x += (rose.tx - rose.x) * 0.35;
+  rose.y += (rose.ty - rose.y) * 0.35;
+  rose.open += (rose.targetOpen - rose.open) * 0.12;
+  rose.angle += (rose.targetAngle - rose.angle) * 0.25;
+  rose.vis += ((present ? 1 : 0) - rose.vis) * 0.15;
 
-    if (!s.started || s.vis < 0.03) { s.group.visible = false; return; }
-    s.group.visible = true;
-    s.group.position.set(s.x, s.y + 0.1, 0);
-    s.group.rotation.z = -s.angle * 0.5;
-    s.group.scale.setScalar(Math.max(base * (0.4 + 0.6 * s.open) * s.vis, 0.001));
-    s.headMat.uniforms.uOpen.value = s.open;
-    s.headMat.uniforms.uTime.value = now / 1000;
-    s.stemMat.uniforms.uTime.value = now / 1000;
-    s.head.rotation.y += 0.008 + s.open * 0.01;
-  });
+  if (!rose.started || rose.vis < 0.03) {
+    group.visible = false;
+  } else {
+    const sc = Math.max(base * (0.55 + 0.45 * rose.open) * rose.vis, 0.001);
+    group.visible = true;
+    group.position.set(rose.x, rose.y - 0.6 * sc, 0);
+    group.rotation.z = -rose.angle * 0.5;
+    group.scale.setScalar(sc);
+    headMat.uniforms.uOpen.value = rose.open;
+    headMat.uniforms.uTime.value = now / 1000;
+    headMat.uniforms.uObj.value = sc;
+    stemMat.uniforms.uTime.value = now / 1000;
+    stemMat.uniforms.uObj.value = sc;
+    head.rotation.y += 0.006 + rose.open * 0.008;
+  }
 
   for (let i = 0; i < MAXP; i++) {
     if (dLife[i] <= 0) { dCol[i * 3] = dCol[i * 3 + 1] = dCol[i * 3 + 2] = 0; continue; }
@@ -295,7 +319,7 @@ function animate(now) {
     dPos[i * 3 + 1] += dVel[i * 3 + 1] * dt;
     dPos[i * 3 + 2] += dVel[i * 3 + 2] * dt;
     const l = Math.max(dLife[i], 0);
-    dCol[i * 3] = 1.0 * l; dCol[i * 3 + 1] = 0.7 * l; dCol[i * 3 + 2] = 0.85 * l;
+    dCol[i * 3] = l; dCol[i * 3 + 1] = 0.25 * l; dCol[i * 3 + 2] = 0.2 * l;
   }
   dGeo.attributes.position.needsUpdate = true;
   dGeo.attributes.color.needsUpdate = true;
@@ -312,8 +336,9 @@ function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 function handOpenness(h) {
   const palm = dist(h[0], h[9]) || 0.001;
   const tips = [8, 12, 16, 20];
-  const avg = tips.reduce((sum, t) => sum + dist(h[t], h[0]), 0) / tips.length;
-  return Math.min(Math.max((avg / palm - 1.2) / 0.7, 0), 1);
+  let sum = 0;
+  tips.forEach(function (t) { sum += dist(h[t], h[0]); });
+  return Math.min(Math.max((sum / 4 / palm - 1.2) / 0.7, 0), 1);
 }
 
 let running = false;
@@ -325,70 +350,65 @@ async function startMirror() {
   }
   running = true;
   button.disabled = true;
-  statusText.textContent = "Allow the camera, then show your hands.";
+  statusText.textContent = "Allow the camera, then show your hand.";
 
   const tracker = new Hands({
-    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+    locateFile: function (f) { return "https://cdn.jsdelivr.net/npm/@mediapipe/hands/" + f; }
   });
   tracker.setOptions({
-    maxNumHands: 2, modelComplexity: 0,
+    maxNumHands: 1, modelComplexity: 0,
     minDetectionConfidence: 0.6, minTrackingConfidence: 0.6
   });
 
-  tracker.onResults(results => {
+  tracker.onResults(function (results) {
     const list = results.multiHandLandmarks || [];
     const now = performance.now();
     sctx.clearRect(0, 0, SW, SH);
     if (!list.length) return;
 
-    const items = list.slice(0, 2).map(h => ({ raw: h, sk: h.map(toScreen) }));
-    items.sort((a, b) => a.sk[9].x - b.sk[9].x);
+    const raw = list[0];
+    const sk = raw.map(toScreen);
 
-    sctx.globalAlpha = 0.35;
-    sctx.strokeStyle = "#ffe1ee";
+    sctx.globalAlpha = 0.3;
+    sctx.strokeStyle = "#ffd6dc";
     sctx.lineWidth = 2;
     sctx.lineCap = "round";
-
-    items.forEach((it, i) => {
-      const sk = it.sk;
-      sctx.beginPath();
-      LINES.forEach(([a, b]) => {
-        sctx.moveTo(sk[a].x, sk[a].y);
-        sctx.lineTo(sk[b].x, sk[b].y);
-      });
-      sctx.stroke();
-
-      const s = slots[items.length === 1 ? (sk[9].x < SW / 2 ? 0 : 1) : i];
-      const wp = toWorld(sk[9]);
-      if (!s.started) { s.x = wp.x; s.y = wp.y; s.started = true; }
-      const dtSec = Math.max((now - s.seen) / 1000, 0.016);
-      if (now - s.seen < 400) {
-        s.vx = (wp.x - s.tx) / dtSec;
-        s.vy = (wp.y - s.ty) / dtSec;
-      }
-      s.tx = wp.x; s.ty = wp.y;
-      s.seen = now;
-      s.targetOpen = handOpenness(it.raw);
-      const a = sk[0], p = sk[9];
-      s.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
-
-      const speed = Math.hypot(s.vx, s.vy);
-      if (speed > 3.5 && s.targetOpen > 0.3) {
-        const tip = toWorld(sk[[8, 12, 16, 20][Math.floor(Math.random() * 4)]]);
-        emit(tip.x, tip.y, s.vx, s.vy, Math.min(Math.floor(speed * 1.2), 8));
-      }
+    sctx.beginPath();
+    LINES.forEach(function (l) {
+      sctx.moveTo(sk[l[0]].x, sk[l[0]].y);
+      sctx.lineTo(sk[l[1]].x, sk[l[1]].y);
     });
+    sctx.stroke();
     sctx.globalAlpha = 1;
+
+    const wp = toWorld(sk[9]);
+    if (!rose.started) { rose.x = wp.x; rose.y = wp.y; rose.started = true; }
+    const dtSec = Math.max((now - rose.seen) / 1000, 0.016);
+    if (now - rose.seen < 400) {
+      rose.vx = (wp.x - rose.tx) / dtSec;
+      rose.vy = (wp.y - rose.ty) / dtSec;
+    }
+    rose.tx = wp.x; rose.ty = wp.y;
+    rose.seen = now;
+    rose.targetOpen = handOpenness(raw);
+    const a = sk[0], p = sk[9];
+    rose.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
+
+    const speed = Math.hypot(rose.vx, rose.vy);
+    if (speed > 3.5 && rose.targetOpen > 0.3) {
+      const tip = toWorld(sk[[8, 12, 16, 20][Math.floor(Math.random() * 4)]]);
+      emit(tip.x, tip.y, rose.vx, rose.vy, Math.min(Math.floor(speed * 1.2), 8));
+    }
   });
 
   const cam = new Camera(video, {
-    onFrame: async () => { await tracker.send({ image: video }); },
+    onFrame: async function () { await tracker.send({ image: video }); },
     width: 480, height: 360
   });
   try {
     await cam.start();
     ui.classList.add("running");
-    statusText.textContent = "Open your hands to bloom. Close them to rest. Wave to scatter stardust.";
+    statusText.textContent = "Open your hand to bloom. Close it to rest. Wave to scatter stardust.";
   } catch (e) {
     running = false;
     button.disabled = false;
@@ -396,4 +416,4 @@ async function startMirror() {
   }
 }
 button.addEventListener("click", startMirror);
-                 </script>
+</script>
