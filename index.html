@@ -1,14 +1,15 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Red Rose Mirror</title>
+<title>Stardust Rose</title>
 
 <div id="stage">
   <video id="camera" playsinline muted></video>
-  <canvas id="fx"></canvas>
+  <div id="three"></div>
+  <canvas id="skel"></canvas>
   <div id="ui">
-    <h1>Red Rose</h1>
-    <p id="status">Open your hands to bloom. Close them to rest. Wave to scatter petals.</p>
+    <h1>Stardust Rose</h1>
+    <p id="status">Open your hands to bloom. Close them to rest. Wave to scatter stardust.</p>
     <button id="start">Start</button>
   </div>
 </div>
@@ -21,249 +22,229 @@
   #camera {
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: cover; transform: scaleX(-1);
-    filter: brightness(0.6) saturate(1.1);
+    filter: brightness(0.45) saturate(1.1);
   }
-  #fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #three, #skel { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #three canvas { display: block; width: 100%; height: 100%; }
   #ui {
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; padding: 20px;
-    text-shadow: 0 0 12px #ff2a4a;
+    text-shadow: 0 0 12px #ff4d8a;
   }
   #ui h1 { font-size: 34px; font-weight: 500; margin: 8px; }
   #ui p { font-size: 16px; margin: 6px 0 18px; max-width: 420px; }
   button {
     border: 0; border-radius: 28px; padding: 14px 34px; font-size: 17px;
-    background: linear-gradient(135deg, #ff2a4a, #b0001a); color: #fff;
-    cursor: pointer; box-shadow: 0 0 25px #ff2a4a99;
+    background: linear-gradient(135deg, #ff4d8a, #b0004a); color: #fff;
+    cursor: pointer; box-shadow: 0 0 25px #ff4d8a99;
   }
   #ui.running { justify-content: flex-end; pointer-events: none; padding-bottom: 22px; }
   #ui.running h1, #ui.running button { display: none; }
   #ui.running p { font-size: 14px; opacity: 0.85; margin: 0; }
 </style>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
 
 <script>
+const stage = document.getElementById("stage");
 const video = document.getElementById("camera");
-const cv = document.getElementById("fx");
-const ctx = cv.getContext("2d");
+const holder = document.getElementById("three");
+const skel = document.getElementById("skel");
+const sctx = skel.getContext("2d");
 const button = document.getElementById("start");
 const statusText = document.getElementById("status");
 const ui = document.getElementById("ui");
 
+// ---------- scene ----------
+const FOV = 50, DIST = 8;
+const scene = new THREE.Scene();
+const cam3 = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
+cam3.position.set(0, 0, DIST);
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+renderer.setPixelRatio(DPR);
+renderer.setClearColor(0x000000, 0);
+holder.appendChild(renderer.domElement);
+
 let SW = 1, SH = 1;
+const uniformScale = { value: 1 };
 function resize() {
-  SW = window.innerWidth; SH = window.innerHeight;
-  cv.width = SW; cv.height = SH;
+  SW = stage.clientWidth; SH = stage.clientHeight;
+  renderer.setSize(SW, SH);
+  cam3.aspect = SW / SH;
+  cam3.updateProjectionMatrix();
+  skel.width = SW; skel.height = SH;
+  uniformScale.value = DPR * SH / 800;
 }
 resize();
 window.addEventListener("resize", resize);
 
-const LINES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
-  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-
-// ---------- rose, drawn once for each stage of opening ----------
-const S = 420, R = 190, FRAMES = 12;
-function drawPetal(g, x, y, angle, pw, ph) {
-  g.save();
-  g.translate(x, y);
-  g.rotate(angle + Math.PI / 2);
-  const grad = g.createRadialGradient(0, ph * 0.35, 2, 0, 0, ph);
-  grad.addColorStop(0, "#7a0012");
-  grad.addColorStop(0.55, "#e0102a");
-  grad.addColorStop(1, "#ff4d5e");
-  g.fillStyle = grad;
-  g.beginPath();
-  g.ellipse(0, 0, pw, ph, 0, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = "rgba(255,170,180,0.55)";
-  g.lineWidth = 2;
-  g.stroke();
-  g.restore();
+function worldSize() {
+  const h = 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * DIST;
+  return { w: h * cam3.aspect, h };
 }
-function makeRose(o) {
-  const c = document.createElement("canvas");
-  c.width = c.height = S;
-  const g = c.getContext("2d");
-  g.translate(S / 2, S / 2);
 
-  const glow = g.createRadialGradient(0, 0, 10, 0, 0, S / 2);
-  glow.addColorStop(0, "rgba(255,40,70," + (0.25 + 0.3 * o) + ")");
-  glow.addColorStop(1, "rgba(255,40,70,0)");
-  g.fillStyle = glow;
-  g.fillRect(-S / 2, -S / 2, S, S);
+// ---------- particle material (runs on the graphics chip) ----------
+function makeMat() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uOpen: { value: 1 }, uTime: { value: 0 }, uScale: uniformScale },
+    vertexShader: `
+      attribute vec3 aClosed; attribute vec3 aOpen;
+      attribute float aSize; attribute vec3 aColor;
+      uniform float uOpen; uniform float uTime; uniform float uScale;
+      varying vec3 vColor;
+      void main() {
+        vec3 p = mix(aClosed, aOpen, uOpen);
+        float tw = 0.7 + 0.3 * sin(uTime * 3.0 + aSize * 900.0);
+        p += 0.012 * vec3(sin(uTime * 2.0 + aSize * 311.0), cos(uTime * 1.7 + aSize * 523.0), 0.0);
+        vColor = aColor * tw;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = aSize * uScale * (300.0 / -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec3 vColor;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float a = smoothstep(0.5, 0.0, d);
+        gl_FragColor = vec4(vColor * (0.5 + a), a * 0.85);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+}
 
-  const rings = [
-    { n: 7, d: 0.66, pw: 0.34, ph: 0.40, off: 0 },
-    { n: 6, d: 0.54, pw: 0.30, ph: 0.35, off: 0.4 },
-    { n: 6, d: 0.42, pw: 0.26, ph: 0.30, off: 0.2 },
-    { n: 5, d: 0.30, pw: 0.22, ph: 0.25, off: 0.7 },
-    { n: 5, d: 0.19, pw: 0.17, ph: 0.19, off: 0.1 },
-    { n: 4, d: 0.09, pw: 0.12, ph: 0.14, off: 0.5 }
-  ];
-  const spread = 0.35 + 0.65 * o;
-  rings.forEach((r, k) => {
-    const ro = Math.min(Math.max(o * 1.4 - k * 0.06, 0), 1);
-    const sp = 0.3 + 0.7 * ro;
-    for (let i = 0; i < r.n; i++) {
-      const a = (i / r.n) * Math.PI * 2 + r.off;
-      const dd = r.d * R * sp * (0.6 + 0.4 * spread);
-      drawPetal(g, Math.cos(a) * dd, Math.sin(a) * dd,
-        a, r.pw * R * (0.6 + 0.4 * sp), r.ph * R * (0.6 + 0.4 * sp));
+function makeGeo(closed, open, size, color) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(open, 3));
+  g.setAttribute("aClosed", new THREE.BufferAttribute(closed, 3));
+  g.setAttribute("aOpen", new THREE.BufferAttribute(open, 3));
+  g.setAttribute("aSize", new THREE.BufferAttribute(size, 1));
+  g.setAttribute("aColor", new THREE.BufferAttribute(color, 3));
+  return g;
+}
+
+// ---------- the rose head: layered petals made of particles ----------
+function buildHead(N) {
+  const closed = new Float32Array(N * 3), open = new Float32Array(N * 3);
+  const size = new Float32Array(N), color = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const u = Math.pow(Math.random(), 0.65);        // 0 centre, 1 outer edge
+    const phi = Math.random() * Math.PI * 2;
+    const layer = Math.floor(u * 6);
+    const ruffle = 1 + 0.16 * Math.sin(5 * phi + layer * 1.7) + 0.05 * Math.sin(11 * phi + layer);
+
+    // open: a wide flaring cup
+    const r = (0.1 + 0.95 * u) * ruffle;
+    const y = 0.12 + 0.8 * Math.pow(u, 1.6) + 0.05 * Math.sin(3 * phi + layer * 2.0);
+    open[i * 3] = Math.cos(phi) * r;
+    open[i * 3 + 1] = y;
+    open[i * 3 + 2] = Math.sin(phi) * r;
+
+    // closed: a tight egg-shaped bud, outer petals wrapping the inner ones
+    const th = Math.PI * (0.08 + 0.84 * Math.random());
+    const s = 0.3 + 0.7 * u;
+    const rr = s * 0.48 * Math.sin(th);
+    closed[i * 3] = Math.cos(phi) * rr;
+    closed[i * 3 + 1] = s * 0.7 * (1 + Math.cos(th)) + 0.05;
+    closed[i * 3 + 2] = Math.sin(phi) * rr;
+
+    size[i] = 0.05 + Math.random() * 0.06;
+    const t = Math.random() * 0.6 + u * 0.4;
+    color[i * 3] = 1.0;
+    color[i * 3 + 1] = 0.12 + 0.35 * t;
+    color[i * 3 + 2] = 0.32 + 0.4 * t;
+  }
+  return makeGeo(closed, open, size, color);
+}
+
+// ---------- stem and leaves made of mint sparkles ----------
+const stemX = y => 0.28 * Math.sin(y * 0.9);
+function buildStem() {
+  const pts = [];
+  const add = (x, y, z, sz, br) => pts.push(x, y, z, sz, br);
+  for (let i = 0; i < 900; i++) {
+    const y = -Math.random() * 8;
+    add(stemX(y) + (Math.random() - 0.5) * 0.05, y, (Math.random() - 0.5) * 0.05,
+        0.035 + Math.random() * 0.05, 1);
+  }
+  [[-1.5, 1], [-3.4, -1], [-5.3, 1]].forEach(([by, side]) => {
+    const bx = stemX(by), a = 0.55, L = 1.7, W = 0.4;
+    const dx = side * Math.cos(a), dy = Math.sin(a);
+    const px = -dy, py = dx;
+    for (let i = 0; i < 380; i++) {
+      const s = Math.random();
+      const w = W * Math.pow(Math.sin(Math.PI * s), 0.8);
+      const k = Math.random();
+      const t = k < 0.5 ? (Math.random() < 0.5 ? -1 : 1) : (k < 0.65 ? 0 : Math.random() * 2 - 1);
+      add(bx + dx * s * L + px * t * w, by + dy * s * L + py * t * w,
+          (Math.random() - 0.5) * 0.04, 0.03 + Math.random() * 0.05, 0.9);
     }
   });
-  const cc = g.createRadialGradient(0, 0, 0, 0, 0, R * 0.16);
-  cc.addColorStop(0, "#5a000d");
-  cc.addColorStop(1, "rgba(160,0,25,0)");
-  g.fillStyle = cc;
-  g.beginPath(); g.arc(0, 0, R * 0.16, 0, Math.PI * 2); g.fill();
-  return c;
-}
-const ROSES = [];
-for (let i = 0; i < FRAMES; i++) ROSES.push(makeRose(i / (FRAMES - 1)));
-
-// ---------- green stem with leaves ----------
-function drawStem(x, y, size, sway, alpha) {
-  const topY = y + size * 0.25;
-  const botY = SH + 20;
-  const cx = x + sway * 0.6, cy = (topY + botY) / 2;
-  const ex = x + sway;
-  const w = Math.max(size * 0.035, 3);
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.lineCap = "round";
-  ctx.shadowColor = "#3cff7a";
-  ctx.shadowBlur = 8;
-  ctx.strokeStyle = "#2f9a4a";
-  ctx.lineWidth = w;
-  ctx.beginPath();
-  ctx.moveTo(x, topY);
-  ctx.quadraticCurveTo(cx, cy, ex, botY);
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-
-  [[0.35, 1], [0.6, -1]].forEach(([t, side]) => {
-    const px = (1 - t) * (1 - t) * x + 2 * (1 - t) * t * cx + t * t * ex;
-    const py = (1 - t) * (1 - t) * topY + 2 * (1 - t) * t * cy + t * t * botY;
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(side * 0.9);
-    const L = size * 0.32;
-    const grad = ctx.createLinearGradient(0, 0, side * L, 0);
-    grad.addColorStop(0, "#1f7a38");
-    grad.addColorStop(1, "#5fd47e");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(side * L * 0.5, -L * 0.3, side * L, 0);
-    ctx.quadraticCurveTo(side * L * 0.5, L * 0.3, 0, 0);
-    ctx.fill();
-    ctx.restore();
-  });
-  ctx.restore();
-}
-
-// ---------- falling petals and sparkles ----------
-const bits = [];
-const MAXB = 90;
-function emit(x, y, vx, vy, n) {
+  const n = pts.length / 5;
+  const pos = new Float32Array(n * 3), size = new Float32Array(n), col = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
-    if (bits.length >= MAXB) bits.shift();
-    const petal = Math.random() < 0.6;
-    bits.push({
-      x, y,
-      vx: vx * 0.25 + (Math.random() - 0.5) * 220,
-      vy: vy * 0.25 + (Math.random() - 0.5) * 220 - 40,
-      rot: Math.random() * 6.28,
-      vr: (Math.random() - 0.5) * 6,
-      life: 1,
-      petal,
-      size: petal ? 8 + Math.random() * 10 : 2 + Math.random() * 2
-    });
+    pos[i * 3] = pts[i * 5]; pos[i * 3 + 1] = pts[i * 5 + 1]; pos[i * 3 + 2] = pts[i * 5 + 2];
+    size[i] = pts[i * 5 + 3];
+    const b = pts[i * 5 + 4];
+    col[i * 3] = 0.55 * b; col[i * 3 + 1] = 1.0 * b; col[i * 3 + 2] = 0.8 * b;
   }
+  return makeGeo(pos, pos, size, col);
 }
 
-// ---------- one rose per hand ----------
-const slots = [0, 1].map(() => ({
-  x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
-  open: 0, targetOpen: 0, angle: 0, targetAngle: 0,
-  seen: 0, vis: 0, started: false
+const HEAD_GEO = buildHead(3000);
+const STEM_GEO = buildStem();
+
+const slots = [0, 1].map(() => {
+  const group = new THREE.Group();
+  const headMat = makeMat();
+  const head = new THREE.Points(HEAD_GEO, headMat);
+  head.frustumCulled = false;
+  head.rotation.x = 0.4;
+  const stemMat = makeMat();
+  const stem = new THREE.Points(STEM_GEO, stemMat);
+  stem.frustumCulled = false;
+  group.add(stem); group.add(head);
+  group.visible = false;
+  scene.add(group);
+  return {
+    group, head, headMat, stemMat,
+    x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
+    open: 0, targetOpen: 0, angle: 0, targetAngle: 0,
+    seen: 0, vis: 0, started: false
+  };
+});
+
+// ---------- loose stardust (thrown when you wave) ----------
+const MAXP = 260;
+const dPos = new Float32Array(MAXP * 3), dCol = new Float32Array(MAXP * 3);
+const dVel = new Float32Array(MAXP * 3), dLife = new Float32Array(MAXP);
+let dNext = 0;
+const dGeo = new THREE.BufferGeometry();
+dGeo.setAttribute("position", new THREE.BufferAttribute(dPos, 3));
+dGeo.setAttribute("color", new THREE.BufferAttribute(dCol, 3));
+const dust = new THREE.Points(dGeo, new THREE.PointsMaterial({
+  size: 0.07, vertexColors: true, transparent: true,
+  blending: THREE.AdditiveBlending, depthWrite: false
 }));
-let skeletons = [];
-
-let last = performance.now();
-function loop(now) {
-  requestAnimationFrame(loop);
-  const dt = Math.min((now - last) / 1000, 0.05);
-  last = now;
-  ctx.clearRect(0, 0, SW, SH);
-
-  slots.forEach(hand => {
-    const present = now - hand.seen < 400;
-    if (!present) hand.targetOpen = 0;
-    hand.x += (hand.tx - hand.x) * 0.35;
-    hand.y += (hand.ty - hand.y) * 0.35;
-    hand.open += (hand.targetOpen - hand.open) * 0.18;
-    hand.angle += (hand.targetAngle - hand.angle) * 0.25;
-    hand.vis += ((present ? 1 : 0) - hand.vis) * 0.15;
-
-    if (hand.started && hand.vis > 0.03) {
-      const idx = Math.round(hand.open * (FRAMES - 1));
-      const size = (150 + 330 * hand.open) * hand.vis;
-      const a = Math.min(hand.vis * 1.2, 1);
-      drawStem(hand.x, hand.y, size, Math.sin(now / 900) * 20 + hand.angle * 40, a);
-      ctx.save();
-      ctx.translate(hand.x, hand.y);
-      ctx.rotate(hand.angle);
-      ctx.globalAlpha = a;
-      ctx.drawImage(ROSES[idx], -size / 2, -size / 2, size, size);
-      ctx.restore();
-    }
-  });
-
-  for (let i = bits.length - 1; i >= 0; i--) {
-    const b = bits[i];
-    b.life -= dt * 0.55;
-    if (b.life <= 0) { bits.splice(i, 1); continue; }
-    b.vx *= 0.985; b.vy = b.vy * 0.985 + 180 * dt;
-    b.x += b.vx * dt; b.y += b.vy * dt; b.rot += b.vr * dt;
-    ctx.globalAlpha = b.life;
-    if (b.petal) {
-      ctx.save();
-      ctx.translate(b.x, b.y);
-      ctx.rotate(b.rot);
-      ctx.fillStyle = "#e0102a";
-      ctx.beginPath();
-      ctx.ellipse(0, 0, b.size * 0.6, b.size, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    } else {
-      ctx.fillStyle = "#ffd6dc";
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
+dust.frustumCulled = false;
+scene.add(dust);
+function emit(wx, wy, vx, vy, n) {
+  for (let k = 0; k < n; k++) {
+    const i = dNext; dNext = (dNext + 1) % MAXP;
+    dPos[i * 3] = wx + (Math.random() - 0.5) * 0.4;
+    dPos[i * 3 + 1] = wy + (Math.random() - 0.5) * 0.4;
+    dPos[i * 3 + 2] = (Math.random() - 0.5) * 0.5;
+    dVel[i * 3] = vx * 0.2 + (Math.random() - 0.5) * 1.6;
+    dVel[i * 3 + 1] = vy * 0.2 + (Math.random() - 0.5) * 1.6 + 0.3;
+    dVel[i * 3 + 2] = (Math.random() - 0.5);
+    dLife[i] = 1;
   }
-
-  ctx.globalAlpha = 0.5;
-  ctx.strokeStyle = "rgba(255,225,230,1)";
-  ctx.lineWidth = 2;
-  ctx.lineCap = "round";
-  skeletons.forEach(sk => {
-    ctx.beginPath();
-    LINES.forEach(([a, b]) => {
-      ctx.moveTo(sk[a].x, sk[a].y);
-      ctx.lineTo(sk[b].x, sk[b].y);
-    });
-    ctx.stroke();
-  });
-  ctx.globalAlpha = 1;
 }
-requestAnimationFrame(loop);
 
-// ---------- hand tracking ----------
+// ---------- coordinates ----------
 function toScreen(lm) {
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   const sc = Math.max(SW / vw, SH / vh);
@@ -271,6 +252,62 @@ function toScreen(lm) {
   const py = (lm.y * vh - vh / 2) * sc + SH / 2;
   return { x: SW - px, y: py };
 }
+function toWorld(p) {
+  const { w, h } = worldSize();
+  return { x: (p.x / SW - 0.5) * w, y: (0.5 - p.y / SH) * h };
+}
+
+// ---------- animation ----------
+let last = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  const { w } = worldSize();
+  const base = Math.min(1, w / 5);
+
+  slots.forEach(s => {
+    const present = now - s.seen < 400;
+    if (!present) s.targetOpen = 0;
+    s.x += (s.tx - s.x) * 0.35;
+    s.y += (s.ty - s.y) * 0.35;
+    s.open += (s.targetOpen - s.open) * 0.12;
+    s.angle += (s.targetAngle - s.angle) * 0.25;
+    s.vis += ((present ? 1 : 0) - s.vis) * 0.15;
+
+    if (!s.started || s.vis < 0.03) { s.group.visible = false; return; }
+    s.group.visible = true;
+    s.group.position.set(s.x, s.y + 0.1, 0);
+    s.group.rotation.z = -s.angle * 0.5;
+    s.group.scale.setScalar(Math.max(base * (0.4 + 0.6 * s.open) * s.vis, 0.001));
+    s.headMat.uniforms.uOpen.value = s.open;
+    s.headMat.uniforms.uTime.value = now / 1000;
+    s.stemMat.uniforms.uTime.value = now / 1000;
+    s.head.rotation.y += 0.008 + s.open * 0.01;
+  });
+
+  for (let i = 0; i < MAXP; i++) {
+    if (dLife[i] <= 0) { dCol[i * 3] = dCol[i * 3 + 1] = dCol[i * 3 + 2] = 0; continue; }
+    dLife[i] -= dt * 0.5;
+    dVel[i * 3] *= 0.985;
+    dVel[i * 3 + 1] = dVel[i * 3 + 1] * 0.985 - dt * 0.15;
+    dPos[i * 3] += dVel[i * 3] * dt;
+    dPos[i * 3 + 1] += dVel[i * 3 + 1] * dt;
+    dPos[i * 3 + 2] += dVel[i * 3 + 2] * dt;
+    const l = Math.max(dLife[i], 0);
+    dCol[i * 3] = 1.0 * l; dCol[i * 3 + 1] = 0.7 * l; dCol[i * 3 + 2] = 0.85 * l;
+  }
+  dGeo.attributes.position.needsUpdate = true;
+  dGeo.attributes.color.needsUpdate = true;
+
+  renderer.render(scene, cam3);
+}
+requestAnimationFrame(animate);
+
+// ---------- hand tracking ----------
+const LINES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
 function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 function handOpenness(h) {
   const palm = dist(h[0], h[9]) || 0.001;
@@ -301,36 +338,47 @@ async function startMirror() {
   tracker.onResults(results => {
     const list = results.multiHandLandmarks || [];
     const now = performance.now();
-    skeletons = [];
+    sctx.clearRect(0, 0, SW, SH);
     if (!list.length) return;
 
-    // pair each hand's raw points with its screen points, then sort left to right
     const items = list.slice(0, 2).map(h => ({ raw: h, sk: h.map(toScreen) }));
     items.sort((a, b) => a.sk[9].x - b.sk[9].x);
 
+    sctx.globalAlpha = 0.35;
+    sctx.strokeStyle = "#ffe1ee";
+    sctx.lineWidth = 2;
+    sctx.lineCap = "round";
+
     items.forEach((it, i) => {
       const sk = it.sk;
-      skeletons.push(sk);
-      const hand = slots[items.length === 1 ? (sk[9].x < SW / 2 ? 0 : 1) : i];
-      const p = sk[9];
-      if (!hand.started) { hand.x = p.x; hand.y = p.y; hand.started = true; }
-      const dtSec = Math.max((now - hand.seen) / 1000, 0.016);
-      if (now - hand.seen < 400) {
-        hand.vx = (p.x - hand.tx) / dtSec;
-        hand.vy = (p.y - hand.ty) / dtSec;
-      }
-      hand.tx = p.x; hand.ty = p.y;
-      hand.seen = now;
-      hand.targetOpen = handOpenness(it.raw);
-      const a = sk[0];
-      hand.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
+      sctx.beginPath();
+      LINES.forEach(([a, b]) => {
+        sctx.moveTo(sk[a].x, sk[a].y);
+        sctx.lineTo(sk[b].x, sk[b].y);
+      });
+      sctx.stroke();
 
-      const speed = Math.hypot(hand.vx, hand.vy);
-      if (speed > 700 && hand.targetOpen > 0.3) {
-        const tip = sk[[8, 12, 16, 20][Math.floor(Math.random() * 4)]];
-        emit(tip.x, tip.y, hand.vx, hand.vy, Math.min(Math.floor(speed / 110), 8));
+      const s = slots[items.length === 1 ? (sk[9].x < SW / 2 ? 0 : 1) : i];
+      const wp = toWorld(sk[9]);
+      if (!s.started) { s.x = wp.x; s.y = wp.y; s.started = true; }
+      const dtSec = Math.max((now - s.seen) / 1000, 0.016);
+      if (now - s.seen < 400) {
+        s.vx = (wp.x - s.tx) / dtSec;
+        s.vy = (wp.y - s.ty) / dtSec;
+      }
+      s.tx = wp.x; s.ty = wp.y;
+      s.seen = now;
+      s.targetOpen = handOpenness(it.raw);
+      const a = sk[0], p = sk[9];
+      s.targetAngle = Math.atan2(p.y - a.y, p.x - a.x) + Math.PI / 2;
+
+      const speed = Math.hypot(s.vx, s.vy);
+      if (speed > 3.5 && s.targetOpen > 0.3) {
+        const tip = toWorld(sk[[8, 12, 16, 20][Math.floor(Math.random() * 4)]]);
+        emit(tip.x, tip.y, s.vx, s.vy, Math.min(Math.floor(speed * 1.2), 8));
       }
     });
+    sctx.globalAlpha = 1;
   });
 
   const cam = new Camera(video, {
@@ -340,7 +388,7 @@ async function startMirror() {
   try {
     await cam.start();
     ui.classList.add("running");
-    statusText.textContent = "Open your hands to bloom. Close them to rest. Wave to scatter petals.";
+    statusText.textContent = "Open your hands to bloom. Close them to rest. Wave to scatter stardust.";
   } catch (e) {
     running = false;
     button.disabled = false;
@@ -348,4 +396,4 @@ async function startMirror() {
   }
 }
 button.addEventListener("click", startMirror);
-    </script>
+                 </script>
